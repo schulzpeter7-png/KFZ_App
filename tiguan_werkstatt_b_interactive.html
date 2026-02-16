@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="de">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tiguan Werkstatt Interaktiv</title>
+    <style>
+        body {
+            font-family: Arial;
+            background: #111;
+            color: #fff;
+            margin: 0;
+            padding: 15px;
+        }
+        
+        h1,
+        h2 {
+            color: #00c3ff;
+        }
+        
+        .container {
+            background: #141414;
+            padding: 15px;
+            margin-bottom: 20px;
+            border-radius: 8px;
+        }
+        
+        select,
+        input,
+        button {
+            width: 100%;
+            padding: 8px;
+            margin: 5px 0;
+            background: #1a1a1a;
+            color: #fff;
+            border: 1px solid #00c3ff;
+            border-radius: 6px;
+        }
+        
+        svg {
+            background: #111;
+            border: 1px solid #00c3ff;
+            margin-top: 10px;
+        }
+        
+        .highlight {
+            stroke: #ff0;
+            stroke-width: 3;
+        }
+    </style>
+</head>
+
+<body>
+
+    <h1>VW Tiguan II Werkstatt App Interaktiv</h1>
+
+    <div class="container">
+        <h2>Kunde / Fahrzeug</h2>
+        <input id="customerName" placeholder="Kundenname">
+        <input id="vin" placeholder="VIN">
+        <input id="vehicle" placeholder="Fahrzeugmodell">
+        <button onclick="saveVehicle()">Speichern</button>
+
+        <h3>Gespeicherte Fahrzeuge:</h3>
+        <select id="vehicleList" onchange="loadVehicle()"></select>
+    </div>
+
+    <div class="container">
+        <h2>DTC Suche</h2>
+        <input type="text" id="dtcInput" placeholder="z.B. P0130">
+        <button onclick="searchDTC()">Suchen</button>
+        <p id="dtcResult"></p>
+    </div>
+
+    <div class="container">
+        <h2>Grafische Schaltpläne</h2>
+        <svg width="100%" height="150" id="schematic">
+<line id="heatingPos" x1="50" y1="50" x2="200" y2="50" stroke="#00c3ff" stroke-width="2"/>
+<text x="60" y="40" fill="#fff">Heizung +</text>
+<line id="heatingNeg" x1="50" y1="80" x2="200" y2="80" stroke="#00c3ff" stroke-width="2"/>
+<text x="60" y="95" fill="#fff">Heizung -</text>
+<line id="signalLine" x1="200" y1="50" x2="300" y2="65" stroke="#ff0" stroke-width="2"/>
+<text x="210" y="35" fill="#fff">Signal → ECU</text>
+<rect x="300" y="30" width="80" height="80" fill="#222" stroke="#00c3ff"/>
+<text x="315" y="75" fill="#fff">ECU</text>
+</svg>
+    </div>
+
+    <div class="container">
+        <h2>Sicherungs- & Relaisplan</h2>
+        <svg width="100%" height="150" id="fuseSVG">
+<rect x="50" y="40" width="100" height="60" fill="#222" stroke="#00c3ff"/>
+<text x="65" y="75" fill="#fff">Relais J17</text>
+<rect x="200" y="40" width="100" height="60" fill="#222" stroke="#00c3ff"/>
+<text x="215" y="75" fill="#fff">Sicherung SB5</text>
+<line x1="150" y1="70" x2="200" y2="70" stroke="#ff0" stroke-width="2"/>
+</svg>
+    </div>
+
+    <div class="container">
+        <button onclick="exportCSV()">CSV Export</button>
+        <button onclick="generatePDF()">PDF Bericht</button>
+    </div>
+
+    <script>
+        // ---------- Fahrzeuge ----------
+        let vehicles = JSON.parse(localStorage.getItem("vehicles") || "[]");
+
+        function saveVehicle() {
+            let v = {
+                name: customerName.value,
+                vin: vin.value,
+                vehicle: vehicle.value
+            };
+            vehicles.push(v);
+            localStorage.setItem("vehicles", JSON.stringify(vehicles));
+            updateVehicleList();
+            alert("Fahrzeug gespeichert!");
+        }
+
+        function updateVehicleList() {
+            vehicleList.innerHTML = "";
+            vehicles.forEach((v, i) => {
+                let opt = document.createElement("option");
+                opt.value = i;
+                opt.innerText = v.name + " | " + v.vehicle + " | " + v.vin;
+                vehicleList.appendChild(opt);
+            });
+        }
+
+        function loadVehicle() {
+            let v = vehicles[vehicleList.value];
+            if (!v) return;
+            customerName.value = v.name;
+            vin.value = v.vin;
+            vehicle.value = v.vehicle;
+        }
+        updateVehicleList();
+
+        // ---------- DTC ----------
+        const dtcDB = {};
+        for (let i = 0; i <= 499; i++) {
+            let code = "P" + i.toString().padStart(4, "0");
+            dtcDB[code] = "Generischer OBD-II Code";
+        }
+        // Spezielle Beispiele
+        dtcDB["P0130"] = "Lambda Regelkreis Fehler";
+        dtcDB["P0300"] = "Zündaussetzer erkannt";
+        dtcDB["P0401"] = "AGR Durchfluss zu gering";
+
+        let currentDTC = null;
+
+        function searchDTC() {
+            let code = dtcInput.value.toUpperCase();
+            currentDTC = code;
+            clearHighlights();
+            if (dtcDB[code]) {
+                dtcResult.innerHTML = "<b>" + code + "</b><br>" + dtcDB[code];
+                highlightPinsForDTC(code);
+            } else {
+                dtcResult.innerText = "Code nicht gefunden";
+            }
+        }
+
+        // ---------- Highlight Pins für alle DTCs ----------
+        function highlightPinsForDTC(code) {
+            clearHighlights();
+            let schematic = document.getElementById("schematic");
+            let pinsMap = {};
+            for (let i = 0; i <= 499; i++) {
+                pinsMap["P" + i.toString().padStart(4, "0")] = ["heatingPos", "heatingNeg"]; // generische DTCs markieren Heizung
+            }
+            // Individuelle spezielle Codes
+            pinsMap["P0130"] = ["heatingPos", "heatingNeg"];
+            pinsMap["P0300"] = ["signalLine"];
+            pinsMap["P0401"] = ["signalLine", "heatingNeg"];
+
+            let pinsToHighlight = pinsMap[code] || [];
+            pinsToHighlight.forEach(id => {
+                document.getElementById(id).classList.add("highlight");
+            });
+        }
+
+        function clearHighlights() {
+            ["heatingPos", "heatingNeg", "signalLine"].forEach(id => {
+                document.getElementById(id).classList.remove("highlight");
+            });
+        }
+
+        // ---------- CSV ----------
+        function exportCSV() {
+            let csv = "Name,Fahrzeug,VIN\n";
+            vehicles.forEach(v => {
+                csv += `${v.name},${v.vehicle},${v.vin}\n`;
+            });
+            let blob = new Blob([csv], {
+                type: "text/csv"
+            });
+            let url = URL.createObjectURL(blob);
+            let a = document.createElement("a");
+            a.href = url;
+            a.download = "tiguan_vehicles.csv";
+            a.click();
+        }
+
+        // ---------- PDF ----------
+        function generatePDF() {
+            let win = window.open("");
+            win.document.write("<h1>VW Tiguan Diagnosebericht</h1>");
+            let v = vehicleList.value ? vehicles[vehicleList.value] : null;
+            if (v) win.document.write("<p>Kunde: " + v.name + "</p><p>VIN: " + v.vin + "</p><p>Fahrzeug: " + v.vehicle + "</p>");
+            win.print();
+        }
+
+        // ---------- PWA ----------
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('data:application/javascript,self.addEventListener("fetch",()=>{});');
+        }
+    </script>
+
+</body>
+
+</html>
